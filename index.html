@@ -27,6 +27,7 @@
 </div>
 
 <div id="radio">
+  <div id="canal"></div>
   <div id="estado"></div>
   <div id="hablando"></div>
   <button id="ptt">MANTÉN PARA HABLAR</button>
@@ -47,13 +48,15 @@ if (!sala) {
 }
 const idDe = n => 'boqui-' + sala + '-' + n;
 
-let peer, micro, miPuesto, nombre;
+let peer, micro, miPuesto, nombre, ctx;
 const otros = {};                    // id -> {datos, llamada, audio, nombre}
 
 try { $('nombre').value = localStorage.getItem('nombre') || ''; } catch (e) {}
 
 $('entrar').onclick = async () => {
   nombre = $('nombre').value.trim() || 'Sin nombre';
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  pitido(880);                   // si no lo oyes, sube el volumen multimedia
   try { localStorage.setItem('nombre', nombre); } catch (e) {}
   try {
     micro = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation:true, noiseSuppression:true } });
@@ -64,9 +67,27 @@ $('entrar').onclick = async () => {
   micro.getAudioTracks()[0].enabled = false;   // en silencio hasta pulsar
   $('inicio').style.display = 'none';
   $('radio').style.display = 'block';
+  $('canal').textContent = 'Canal: ' + sala + ' (debe ser igual en los dos)';
   pantallaEncendida();
   tomarPuesto(1);
 };
+
+// Pitido: agudo al empezar a hablar, grave al terminar
+function pitido(freq) {
+  if (!ctx) return;
+  ctx.resume();
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.frequency.value = freq;
+  g.gain.value = 0.25;
+  o.connect(g); g.connect(ctx.destination);
+  o.start(); o.stop(ctx.currentTime + 0.15);
+}
+
+// Si el navegador bloqueó el audio, cualquier toque lo reactiva
+document.addEventListener('pointerdown', () => {
+  if (ctx) ctx.resume();
+  Object.values(otros).forEach(o => { if (o.audio) o.audio.play().then(() => { o.bloqueado = false; pintar(); }).catch(() => {}); });
+});
 
 function tomarPuesto(n) {
   if (n > MAX) { $('estado').textContent = 'La sala está llena'; return; }
@@ -111,6 +132,7 @@ function escuchar(datos) {
     const o = registrar(datos.peer);
     if (m.nombre) o.nombre = m.nombre;
     if ('habla' in m) {
+      if (o.habla !== m.habla) pitido(m.habla ? 1200 : 600);
       o.habla = m.habla;
       if (m.habla && navigator.vibrate) navigator.vibrate(60);
     }
@@ -123,9 +145,18 @@ function recibirAudio(llamada) {
   llamada.on('stream', audio => {
     const o = registrar(llamada.peer);
     o.llamada = llamada;
-    if (!o.audio) { o.audio = new Audio(); o.audio.autoplay = true; }
+    if (!o.audio) {
+      o.audio = document.createElement('audio');
+      o.audio.autoplay = true;
+      o.audio.setAttribute('playsinline', '');
+      document.body.appendChild(o.audio);
+    }
     o.audio.srcObject = audio;
-    o.audio.play().catch(() => {});
+    o.audio.play().catch(() => { o.bloqueado = true; pintar(); });
+    const pc = llamada.peerConnection;
+    pc.addEventListener('iceconnectionstatechange', () => { o.red = pc.iceConnectionState; pintar(); });
+    o.red = pc.iceConnectionState;
+    pintar();
   });
   llamada.on('close', () => quitar(llamada.peer));
 }
@@ -136,7 +167,7 @@ function quitar(id) {
   const o = otros[id];
   if (!o) return;
   delete otros[id];
-  if (o.audio) o.audio.srcObject = null;
+  if (o.audio) { o.audio.srcObject = null; o.audio.remove(); }
   if (o.llamada) o.llamada.close();
   pintar();
 }
@@ -144,7 +175,11 @@ function quitar(id) {
 function pintar() {
   const todos = Object.values(otros);
   $('estado').textContent = todos.length ? 'Conectados contigo: ' + todos.length : 'Esperando a los demás...';
-  $('lista').textContent = todos.map(o => '🟢 ' + o.nombre).join('  ');
+  $('lista').textContent = todos.map(o =>
+    o.bloqueado ? '🔇 ' + o.nombre + ' (toca la pantalla)' :
+    (o.red === 'connected' || o.red === 'completed') ? '🟢 ' + o.nombre + ' (audio listo)' :
+    o.red === 'failed' ? '🔴 ' + o.nombre + ' (la red bloquea el audio)' :
+    '🟡 ' + o.nombre + ' (conectando audio)').join('  ');
   const quien = todos.filter(o => o.habla).map(o => o.nombre);
   $('hablando').textContent = quien.length ? '🔊 Habla ' + quien.join(', ') : '';
 }
