@@ -13,9 +13,24 @@
   #radio { display:none; }
   #ptt { width:230px; height:230px; border-radius:50%; margin:24px auto; display:block; font-size:24px;
          user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; touch-action:none; }
+  .fila { display:flex; gap:6px; }
+  .fila button:not(:first-child) { width:56px; flex:none; background:#333; color:#fff; }
   #ptt.on { background:#e53935; color:#fff; }
   #hablando { min-height:28px; font-size:19px; color:#6cff8f; }
   #estado { color:#aaa; min-height:22px; }
+  /* Estilo radio */
+  body { background:radial-gradient(circle at 50% 0,#242a33,#0b0d10 70%) fixed; min-height:100vh; max-width:440px; margin:0 auto; }
+  h2 { letter-spacing:4px; text-transform:uppercase; color:#f5a623; margin:6px 0 18px; }
+  h3 { color:#8a94a3; font-size:14px; letter-spacing:2px; text-transform:uppercase; margin-top:26px; }
+  input { background:#1b2027; color:#fff; border:1px solid #333c48; }
+  #canal { font-size:22px; font-weight:bold; margin-bottom:4px; }
+  #lista { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; margin:10px 0 18px; }
+  #lista span { background:#1b2027; border:1px solid #333c48; border-radius:20px; padding:7px 13px; font-size:15px; }
+  #ptt { width:250px; height:250px; border:10px solid #2b323c; box-shadow:0 14px 34px #000a; transition:transform .1s,background .15s; }
+  #ptt.on { transform:scale(.95); box-shadow:0 0 45px #e53935; }
+  #ptt.ocupado { background:#2ecc71; box-shadow:0 0 45px #2ecc71; }
+  #compartir, #salir, #repetir { background:#1b2027; color:#eee; border:1px solid #333c48; }
+  #repetir:disabled { opacity:.4; }
 </style>
 </head>
 <body>
@@ -24,15 +39,20 @@
 <div id="inicio">
   <input id="nombre" placeholder="Tu nombre" maxlength="20">
   <button id="entrar">Entrar</button>
+  <h3>Mis canales</h3>
+  <div id="canales"></div>
+  <input id="nuevo" placeholder="Nombre del canal nuevo" maxlength="30">
+  <button id="crear">Crear canal</button>
 </div>
 
 <div id="radio">
   <div id="canal"></div>
   <div id="estado"></div>
-  <div id="hablando"></div>
-  <button id="ptt">MANTÉN PARA HABLAR</button>
   <div id="lista"></div>
+    <button id="ptt">MANTÉN PARA HABLAR</button>
+  <button id="repetir" disabled>🔁 Repetir último mensaje</button>
   <button id="compartir">Compartir link</button>
+  <button id="salir">Volver a mis canales</button>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
@@ -40,20 +60,18 @@
 const $ = id => document.getElementById(id);
 const MAX = 8;                       // personas por sala
 
-// La sala va en el link. Si no hay, se crea una difícil de adivinar.
-let sala = (new URLSearchParams(location.search).get('sala') || '').replace(/[^a-z0-9]/gi, '');
-if (!sala) {
-  sala = Array.from(crypto.getRandomValues(new Uint8Array(8)), n => (n % 36).toString(36)).join('');
-  history.replaceState(null, '', '?sala=' + sala);
-}
+// Cada canal es un código secreto (va en el link) con el nombre que tú le pongas
+const url = new URLSearchParams(location.search);
+const limpio = c => (c || '').replace(/[^a-z0-9]/gi, '');
+let sala = limpio(url.get('sala'));
 const idDe = n => 'boqui-' + sala + '-' + n;
 
-let peer, micro, miPuesto, nombre;
+let peer, micro, miPuesto, nombre, ultimo;
 const otros = {};                    // id -> {datos, llamada, audio, nombre}
 
 try { $('nombre').value = localStorage.getItem('nombre') || ''; } catch (e) {}
 
-$('entrar').onclick = async () => {
+async function entrar() {
   nombre = $('nombre').value.trim() || 'Sin nombre';
   try { localStorage.setItem('nombre', nombre); } catch (e) {}
   try {
@@ -65,15 +83,73 @@ $('entrar').onclick = async () => {
   micro.getAudioTracks()[0].enabled = false;   // en silencio hasta pulsar
   $('inicio').style.display = 'none';
   $('radio').style.display = 'block';
-  $('canal').textContent = 'Canal: ' + sala + ' (debe ser igual en los dos)';
+  $('canal').textContent = '📡 ' + buscar(sala).nombre;
   pantallaEncendida();
   tomarPuesto(1);
-};
+}
 
 // Si el navegador bloqueó el audio, cualquier toque lo reactiva
 document.addEventListener('pointerdown', () => {
   Object.values(otros).forEach(o => { if (o.audio) o.audio.play().then(() => { o.bloqueado = false; pintar(); }).catch(() => {}); });
 });
+
+function leer() {
+  try { return JSON.parse(localStorage.getItem('canales')) || []; } catch (e) { return []; }
+}
+function guardar(lista) {
+  try { localStorage.setItem('canales', JSON.stringify(lista)); } catch (e) {}
+}
+function buscar(codigo) {
+  return leer().find(c => c.sala === codigo) || { sala: codigo, nombre: url.get('n') || 'Canal ' + codigo };
+}
+function abrir(codigo, nombreCanal) {
+  sala = codigo;
+  const lista = leer();
+  if (!lista.some(c => c.sala === sala)) guardar(lista.concat({ sala, nombre: nombreCanal }));
+  history.replaceState(null, '', '?sala=' + sala + '&n=' + encodeURIComponent(buscar(sala).nombre));
+  entrar();
+}
+function boton(texto, accion) {
+  const b = document.createElement('button');
+  b.textContent = texto;
+  b.onclick = accion;
+  return b;
+}
+function pintarCanales() {
+  $('canales').textContent = '';
+  leer().forEach(c => {
+    const fila = document.createElement('div');
+    fila.className = 'fila';
+    fila.append(
+      boton('📡 ' + c.nombre, () => abrir(c.sala, c.nombre)),
+      boton('✏️', () => {
+        const nuevo = (prompt('Nuevo nombre', c.nombre) || '').trim();
+        if (nuevo) { guardar(leer().map(x => x.sala === c.sala ? { sala: x.sala, nombre: nuevo } : x)); pintarCanales(); }
+      }),
+      boton('🗑', () => {
+        if (confirm('¿Borrar ' + c.nombre + '?')) { guardar(leer().filter(x => x.sala !== c.sala)); pintarCanales(); }
+      })
+    );
+    $('canales').appendChild(fila);
+  });
+}
+
+// Si llegas con un link de invitación, el canal se guarda de una vez
+if (sala) {
+  const c = buscar(sala);
+  if (!leer().some(x => x.sala === sala)) guardar(leer().concat(c));
+  $('entrar').textContent = 'Entrar a ' + c.nombre;
+  $('entrar').onclick = () => abrir(c.sala, c.nombre);
+} else $('entrar').style.display = 'none';
+pintarCanales();
+
+$('crear').onclick = () => {
+  const n = $('nuevo').value.trim();
+  if (!n) { alert('Ponle un nombre al canal'); return; }
+  const codigo = Array.from(crypto.getRandomValues(new Uint8Array(8)), x => (x % 36).toString(36)).join('');
+  abrir(codigo, n);
+};
+$('salir').onclick = () => { location.href = location.pathname; };
 
 function tomarPuesto(n) {
   if (n > MAX) { $('estado').textContent = 'La sala está llena'; return; }
@@ -118,6 +194,7 @@ function escuchar(datos) {
     const o = registrar(datos.peer);
     if (m.nombre) o.nombre = m.nombre;
     if ('habla' in m) {
+      grabar(o, m.habla);
       o.habla = m.habla;
       if (m.habla && navigator.vibrate) navigator.vibrate(60);
     }
@@ -130,6 +207,7 @@ function recibirAudio(llamada) {
   llamada.on('stream', audio => {
     const o = registrar(llamada.peer);
     o.llamada = llamada;
+    o.stream = audio;
     if (!o.audio) {
       o.audio = document.createElement('audio');
       o.audio.autoplay = true;
@@ -160,22 +238,45 @@ function quitar(id) {
 function pintar() {
   const todos = Object.values(otros);
   $('estado').textContent = todos.length ? 'Conectados contigo: ' + todos.length : 'Esperando a los demás...';
-  $('lista').textContent = todos.map(o =>
-    o.bloqueado ? '🔇 ' + o.nombre + ' (toca la pantalla)' :
-    (o.red === 'connected' || o.red === 'completed') ? '🟢 ' + o.nombre + ' (audio listo)' :
-    o.red === 'failed' ? '🔴 ' + o.nombre + ' (la red bloquea el audio)' :
-    '🟡 ' + o.nombre + ' (conectando audio)').join('  ');
-  const quien = todos.filter(o => o.habla).map(o => o.nombre);
-  $('hablando').textContent = quien.length ? '🔊 Habla ' + quien.join(', ') : '';
+  $('lista').textContent = '';
+  todos.forEach(o => {
+    const chip = document.createElement('span');
+    chip.textContent =
+      o.bloqueado ? '🔇 ' + o.nombre + ' (toca la pantalla)' :
+      (o.red === 'connected' || o.red === 'completed') ? '🟢 ' + o.nombre :
+      o.red === 'failed' ? '🔴 ' + o.nombre + ' (sin audio)' : '🟡 ' + o.nombre;
+    $('lista').appendChild(chip);
+  });
+  pintarBoton();
 }
+
+const quienHabla = () => Object.values(otros).filter(o => o.habla).map(o => o.nombre).join(', ');
+
+function pintarBoton() {
+  const yo = !!(micro && micro.getAudioTracks()[0].enabled), quien = quienHabla();
+  $('ptt').classList.toggle('on', yo);
+  $('ptt').classList.toggle('ocupado', !yo && !!quien);
+  $('ptt').textContent = yo ? '🎙️ HABLANDO' : quien ? '🔊 HABLA ' + quien : 'MANTÉN PARA HABLAR';
+}
+
+// Guarda lo último que te dijeron para poder repetirlo
+function grabar(o, si) {
+  if (!window.MediaRecorder || !o.stream) return;
+  if (!si) { const g = o.grabadora; setTimeout(() => { if (g && g.state !== 'inactive') g.stop(); }, 400); return; }
+  const trozos = [], g = o.grabadora = new MediaRecorder(o.stream);
+  g.ondataavailable = e => trozos.push(e.data);
+  g.onstop = () => { ultimo = new Blob(trozos, { type: g.mimeType }); $('repetir').disabled = false; };
+  g.start();
+}
+$('repetir').onclick = () => { if (ultimo) new Audio(URL.createObjectURL(ultimo)).play(); };
 
 function hablar(si) {
   if (!micro) return;
   const pista = micro.getAudioTracks()[0];
   if (pista.enabled === si) return;
+  if (si && quienHabla()) { if (navigator.vibrate) navigator.vibrate([40, 60, 40]); return; }  // canal ocupado
   pista.enabled = si;
-  $('ptt').classList.toggle('on', si);
-  $('ptt').textContent = si ? 'HABLANDO...' : 'MANTÉN PARA HABLAR';
+  pintarBoton();
   Object.values(otros).forEach(o => { if (o.datos && o.datos.open) o.datos.send({ habla: si }); });
 }
 
