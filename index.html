@@ -48,15 +48,13 @@ if (!sala) {
 }
 const idDe = n => 'boqui-' + sala + '-' + n;
 
-let peer, micro, miPuesto, nombre, ctx;
+let peer, micro, miPuesto, nombre;
 const otros = {};                    // id -> {datos, llamada, audio, nombre}
 
 try { $('nombre').value = localStorage.getItem('nombre') || ''; } catch (e) {}
 
 $('entrar').onclick = async () => {
   nombre = $('nombre').value.trim() || 'Sin nombre';
-  ctx = new (window.AudioContext || window.webkitAudioContext)();
-  pitido(880);                   // si no lo oyes, sube el volumen multimedia
   try { localStorage.setItem('nombre', nombre); } catch (e) {}
   try {
     micro = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation:true, noiseSuppression:true } });
@@ -72,20 +70,8 @@ $('entrar').onclick = async () => {
   tomarPuesto(1);
 };
 
-// Pito de 1 segundo antes de hablar
-function pitido(freq) {
-  if (!ctx) return;
-  ctx.resume();
-  const o = ctx.createOscillator(), g = ctx.createGain();
-  o.frequency.value = freq;
-  g.gain.value = 0.25;
-  o.connect(g); g.connect(ctx.destination);
-  o.start(); o.stop(ctx.currentTime + 1);
-}
-
 // Si el navegador bloqueó el audio, cualquier toque lo reactiva
 document.addEventListener('pointerdown', () => {
-  if (ctx) ctx.resume();
   Object.values(otros).forEach(o => { if (o.audio) o.audio.play().then(() => { o.bloqueado = false; pintar(); }).catch(() => {}); });
 });
 
@@ -132,7 +118,6 @@ function escuchar(datos) {
     const o = registrar(datos.peer);
     if (m.nombre) o.nombre = m.nombre;
     if ('habla' in m) {
-      if (m.habla && !o.habla) pitido(1000);
       o.habla = m.habla;
       if (m.habla && navigator.vibrate) navigator.vibrate(60);
     }
@@ -184,22 +169,14 @@ function pintar() {
   $('hablando').textContent = quien.length ? '🔊 Habla ' + quien.join(', ') : '';
 }
 
-let pulsado = false, espera;
 function hablar(si) {
-  if (!micro || pulsado === si) return;
-  pulsado = si;
-  clearTimeout(espera);
+  if (!micro) return;
   const pista = micro.getAudioTracks()[0];
-  pista.enabled = false;
+  if (pista.enabled === si) return;
+  pista.enabled = si;
   $('ptt').classList.toggle('on', si);
-  $('ptt').textContent = si ? 'ESPERA EL PITO...' : 'MANTÉN PARA HABLAR';
+  $('ptt').textContent = si ? 'HABLANDO...' : 'MANTÉN PARA HABLAR';
   Object.values(otros).forEach(o => { if (o.datos && o.datos.open) o.datos.send({ habla: si }); });
-  if (!si) return;
-  pitido(1000);
-  espera = setTimeout(() => {          // el micrófono abre cuando termina el pito
-    pista.enabled = true;
-    $('ptt').textContent = 'HABLA AHORA';
-  }, 1000);
 }
 
 const ptt = $('ptt');
